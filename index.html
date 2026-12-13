@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圍棋 9 路 Go｜提子・劫・貼目計分</title>
+<meta name="description" content="9 路圍棋：氣與提子、劫爭、禁著點（自殺）、讓子、中國規則面積計分與貼目，附啟發式 AI 與形勢估計。">
+<style>
+:root{--bg:#1a140d;--panel:#2a2118;--ink:#f2ead9;--muted:#bfae90;--gold:#e8b64c;--line:#4a3a28;--board:#dcb35c;--boardline:#8a6a2f}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(120% 90% at 50% 0,#33271a 0,var(--bg) 60%);color:var(--ink);line-height:1.55;min-height:100vh}
+button,select{font:inherit;cursor:pointer}.wrap{max-width:960px;margin:0 auto;padding:0 12px 40px}
+header{text-align:center;padding:20px 0 6px}h1{margin:4px 0;font-size:clamp(24px,6vw,38px);letter-spacing:.05em}
+.sub{color:var(--muted);margin:0 auto;max-width:660px;font-size:14px}
+.layout{display:flex;gap:18px;justify-content:center;align-items:flex-start;flex-wrap:wrap;margin-top:14px}
+.boardbox{width:min(94vw,540px)}
+#status{text-align:center;font-size:18px;font-weight:800;padding:8px;min-height:44px}
+#board{display:grid;grid-template-columns:repeat(9,1fr);background:linear-gradient(160deg,#e8c476,var(--board));border:8px solid #7a5a24;border-radius:10px;padding:4.5%;box-shadow:0 10px 30px rgba(0,0,0,.5);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.pt{aspect-ratio:1;position:relative;cursor:pointer}
+.pt::before,.pt::after{content:'';position:absolute;background:var(--boardline)}
+.pt::before{left:50%;top:0;width:1.5px;height:100%;transform:translateX(-50%)}
+.pt::after{top:50%;left:0;height:1.5px;width:100%;transform:translateY(-50%)}
+.pt.edgeL::before{left:50%}.pt.edgeT::after{top:50%}
+.pt.star i{position:absolute;left:50%;top:50%;width:7px;height:7px;border-radius:50%;background:var(--boardline);transform:translate(-50%,-50%);z-index:1}
+.stone{position:absolute;inset:4%;border-radius:50%;z-index:2;box-shadow:0 2px 4px rgba(0,0,0,.45)}
+.stone.black{background:radial-gradient(circle at 35% 30%,#666,#0a0a0a 65%)}
+.stone.white{background:radial-gradient(circle at 35% 30%,#fff,#cfc8b8 70%)}
+.stone.last::after{content:'';position:absolute;inset:34%;border-radius:50%;border:2.5px solid #e05252}
+.pt.ko::before{background:#e05252}
+.pt .terr{position:absolute;inset:30%;z-index:1;border-radius:3px;opacity:.55}
+.terr.black{background:#222}.terr.white{background:#fff}
+.side{width:min(94vw,330px);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.side h2{margin:2px 0 8px;font-size:16px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.btn{background:#3a2c1e;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-weight:700}
+.btn.primary{background:var(--gold);color:#3a2a05;border-color:var(--gold)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select{background:#3a2c1e;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 10px}
+label{font-size:13px;color:var(--muted);display:block;margin:8px 0 4px}
+.scorebar{display:flex;height:18px;border-radius:99px;overflow:hidden;border:1px solid var(--line);margin:6px 0}
+.scorebar .b{background:#222}.scorebar .w{background:#f4efe2}
+.stats{font-size:14px;line-height:1.9}
+.stats b{color:var(--gold)}
+section.rules{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:18px 0;font-size:14px}
+section.rules h2{margin:4px 0 8px;font-size:18px}section.rules li{margin:3px 0}
+footer{color:var(--muted);font-size:12px;text-align:center;margin-top:24px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>⚫ 圍棋 9 路 ⚪</h1>
+<p class="sub">在 9×9 棋盤上圍地提子。完整實作氣、提子、劫爭與禁著點，中國規則面積計分，附讓子與形勢估計。</p>
+</header>
+<div class="layout">
+  <div class="boardbox">
+    <div id="board" aria-label="9路圍棋棋盤"></div>
+    <div id="status" aria-live="polite"></div>
+  </div>
+  <div class="side">
+    <h2>⚙️ 對局設定</h2>
+    <label for="sideSel">執子</label>
+    <select id="sideSel"><option value="1">⚫ 執黑（先手）</option><option value="2">⚪ 執白（後手）</option></select>
+    <label for="handiSel">讓子（你執黑時，AI 讓你）</label>
+    <select id="handiSel">
+      <option value="0">不讓子（貼目 7.5）</option>
+      <option value="2">讓 2 子</option><option value="3">讓 3 子</option>
+      <option value="4">讓 4 子</option><option value="5">讓 5 子</option>
+    </select>
+    <div class="toolbar">
+      <button class="btn primary" id="newBtn">↻ 新對局</button>
+      <button class="btn" id="passBtn">⏭ 停一手 (Pass)</button>
+      <button class="btn" id="undoBtn">↩ 悔棋</button>
+      <button class="btn" id="resignBtn">🏳 認輸</button>
+    </div>
+    <h2>📊 形勢估計（面積法）</h2>
+    <div class="scorebar"><div class="b" id="barB" style="width:50%"></div><div class="w" id="barW" style="width:50%"></div></div>
+    <div class="stats" id="stats"></div>
+    <label><input type="checkbox" id="showTerr" checked> 顯示估計領地</label>
+  </div>
+</div>
+<section class="rules">
+<h2>📜 規則與範圍</h2>
+<ul>
+<li><b>基本規則：</b>黑白輪流在交叉點落子；棋子與相連同色子共享「氣」（上下左右空點）。對方棋串氣盡即被<b>提子</b>移除。</li>
+<li><b>禁著點：</b>落子後若自己的棋串無氣、且未提掉對方任何子，該點為禁著點（自殺）不可下。</li>
+<li><b>劫爭（ko）：</b>提一子後對方不可立即回提造成盤面重複，須先在別處下（找劫材），本頁以紅線標示劫爭點。</li>
+<li><b>終局與計分（中國規則・面積法）：</b>雙方連續停一手（Pass）即終局。分數 = 己方活子數 + 圍住的空點（領地）；黑貼目 <b>7.5 子</b>（讓子局貼目 0.5 子）。<b>範圍說明：</b>終局時不另行判定死子——盤上棋子一律視為活子計分，請在停手前先提淨死子；單官等中立點不計分。形勢估計為同一面積法的即時概算（未定型的空地暫不計入）。</li>
+<li><b>讓子：</b>選讓子時你固定執黑，開局先在星位擺放讓子，由白（AI）先下，貼目改為 0.5。</li>
+<li><b>AI：</b>啟發式評估——優先提子、救打吃的己串、打吃對方、避免自填氣與自殺，並偏好靠近既有棋子與三、四線的著點；無好點時停一手。它是入門級陪練，非職業棋力。</li>
+<li><b>操作：</b>點選／觸控交叉點落子；悔棋退回一回合（你＋AI）。</li>
+</ul>
+</section>
+<footer>
+免責聲明：本網站為非營利、僅供教育與娛樂用途的免費小遊戲；計分方式如上所述，不構成任何建議。使用風險自負。<br>
+Disclaimer: Non-profit fan-made game for educational/entertainment purposes only. No warranty.
+</footer>
+</div>
+<script>
+(function(){
+'use strict';
+var N=9,EMPTY=0,BLACK=1,WHITE=2;
+function opp(c){return c===BLACK?WHITE:BLACK;}
+function idx(x,y){return y*N+x;}
+function inBoard(x,y){return x>=0&&x<N&&y>=0&&y<N;}
+var DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
+function neighbors(i){
+  var x=i%N,y=Math.floor(i/N),out=[];
+  for(var d=0;d<4;d++){var nx=x+DIRS[d][0],ny=y+DIRS[d][1];
+    if(inBoard(nx,ny))out.push(idx(nx,ny));}
+  return out;
+}
+function groupInfo(board,start){
+  var color=board[start];
+  if(color===EMPTY)return{stones:[],liberties:0,libertyPoints:[]};
+  var seen={},libs={},stones=[],stack=[start];
+  seen[start]=1;
+  while(stack.length){
+    var cur=stack.pop();stones.push(cur);
+    var ns=neighbors(cur);
+    for(var i=0;i<ns.length;i++){
+      var n=ns[i];
+      if(board[n]===EMPTY)libs[n]=1;
+      else if(board[n]===color&&!seen[n]){seen[n]=1;stack.push(n);}
+    }
+  }
+  var libPoints=Object.keys(libs).map(Number);
+  return{stones:stones,liberties:libPoints.length,libertyPoints:libPoints};
+}
+var HANDICAP_POINTS={2:[[6,2],[2,6]],3:[[6,2],[2,6],[6,6]],
+  4:[[2,2],[6,2],[2,6],[6,6]],5:[[2,2],[6,2],[2,6],[6,6],[4,4]]};
+function createGame(opts){
+  opts=opts||{};
+  var handicap=opts.handicap||0;
+  var board=new Array(N*N).fill(EMPTY);
+  if(handicap>=2){
+    HANDICAP_POINTS[handicap].forEach(function(p){board[idx(p[0],p[1])]=BLACK;});
+  }
+  return{board:board,turn:handicap>=2?WHITE:BLACK,ko:null,passes:0,
+    captured:{1:0,2:0},moves:0,over:false,winner:null,resigned:null,
+    komi:handicap>=2?0.5:7.5,handicap:handicap,lastMove:null};
+}
+// returns {ok, captured:[...]} or {ok:false,reason}; mutates state on success
+function playMove(st,x,y,color){
+  color=color||st.turn;
+  if(st.over)return{ok:false,reason:'over'};
+  if(!inBoard(x,y))return{ok:false,reason:'off-board'};
+  var i=idx(x,y);
+  if(st.board[i]!==EMPTY)return{ok:false,reason:'occupied'};
+  if(st.ko===i)return{ok:false,reason:'ko'};
+  var board=st.board.slice();
+  board[i]=color;
+  var captured=[];
+  var ns=neighbors(i),checked={};
+  for(var k=0;k<ns.length;k++){
+    var n=ns[k];
+    if(board[n]===opp(color)&&!checked[n]){
+      var g=groupInfo(board,n);
+      g.stones.forEach(function(s){checked[s]=1;});
+      if(g.liberties===0){
+        g.stones.forEach(function(s){board[s]=EMPTY;captured.push(s);});
+      }
+    }
+  }
+  var own=groupInfo(board,i);
+  if(own.liberties===0)return{ok:false,reason:'suicide'};
+  st.board=board;
+  st.captured[color]+=captured.length;
+  // simple ko: captured exactly one, own group is single stone with one liberty
+  st.ko=(captured.length===1&&own.stones.length===1&&own.liberties===1)?captured[0]:null;
+  st.passes=0;st.moves++;st.lastMove=i;st.turn=opp(color);
+  return{ok:true,captured:captured};
+}
+function pass(st,color){
+  color=color||st.turn;
+  if(st.over)return{ok:false,reason:'over'};
+  st.passes++;st.ko=null;st.lastMove=null;st.turn=opp(color);st.moves++;
+  if(st.passes>=2){
+    st.over=true;
+    var sc=scoreBoard(st.board,st.komi);
+    st.winner=sc.black>sc.white?BLACK:WHITE;
+    st.finalScore=sc;
+  }
+  return{ok:true,over:st.over};
+}
+function resign(st,color){
+  if(st.over)return{ok:false,reason:'over'};
+  st.over=true;st.resigned=color;st.winner=opp(color);
+  return{ok:true};
+}
+function legalMoves(st,color){
+  color=color||st.turn;
+  var out=[];
+  for(var y=0;y<N;y++)for(var x=0;x<N;x++){
+    if(st.board[idx(x,y)]!==EMPTY)continue;
+    var copy=cloneState(st);
+    if(playMove(copy,x,y,color).ok)out.push({x:x,y:y});
+  }
+  return out;
+}
+function cloneState(st){
+  return{board:st.board.slice(),turn:st.turn,ko:st.ko,passes:st.passes,
+    captured:{1:st.captured[1],2:st.captured[2]},moves:st.moves,over:st.over,
+    winner:st.winner,resigned:st.resigned,komi:st.komi,handicap:st.handicap,
+    lastMove:st.lastMove};
+}
+// Chinese area scoring: stones + surrounded empty regions. Returns territory map too.
+function scoreBoard(board,komi){
+  komi=(komi===undefined)?7.5:komi;
+  var black=0,white=0,territory=new Array(N*N).fill(EMPTY),seen={};
+  for(var i=0;i<N*N;i++){
+    if(board[i]===BLACK)black++;
+    else if(board[i]===WHITE)white++;
+  }
+  for(var s=0;s<N*N;s++){
+    if(board[s]!==EMPTY||seen[s])continue;
+    var region=[],borders={},stack=[s];seen[s]=1;
+    while(stack.length){
+      var cur=stack.pop();region.push(cur);
+      var ns=neighbors(cur);
+      for(var k=0;k<ns.length;k++){
+        var n=ns[k];
+        if(board[n]===EMPTY&&!seen[n]){seen[n]=1;stack.push(n);}
+        else if(board[n]!==EMPTY)borders[board[n]]=1;
+      }
+    }
+    var keys=Object.keys(borders);
+    if(keys.length===1){
+      var owner=+keys[0];
+      region.forEach(function(p){territory[p]=owner;});
+      if(owner===BLACK)black+=region.length;else white+=region.length;
+    }
+  }
+  return{black:black,white:white+komi,whiteRaw:white,komi:komi,
+    diff:black-(white+komi),territory:territory};
+}
+function estimate(st){return scoreBoard(st.board,st.komi);}
+// heuristic AI: returns {x,y} or {pass:true}
+function chooseAiMove(st,color,rng){
+  color=color||st.turn;rng=rng||Math.random;
+  var moves=legalMoves(st,color);
+  if(!moves.length)return{pass:true};
+  var enemy=opp(color);
+  // groups currently in atari
+  function atariGroups(c){
+    var seen={},out=[];
+    for(var i=0;i<N*N;i++){
+      if(st.board[i]!==c||seen[i])continue;
+      var g=groupInfo(st.board,i);
+      g.stones.forEach(function(s){seen[s]=1;});
+      if(g.liberties===1)out.push(g);
+    }
+    return out;
+  }
+  var ownAtari=atariGroups(color),enemyAtari=atariGroups(enemy);
+  var stonesOnBoard=st.board.filter(function(v){return v!==EMPTY;}).length;
+  var best=null,bestScore=-Infinity;
+  moves.forEach(function(mv){
+    var i=idx(mv.x,mv.y);
+    var copy=cloneState(st);
+    var res=playMove(copy,mv.x,mv.y,color);
+    var s=rng()*4;
+    s+=res.captured.length*120;
+    // save own atari group
+    ownAtari.forEach(function(g){
+      if(g.libertyPoints[0]===i){
+        var after=groupInfo(copy.board,i);
+        if(after.liberties>1)s+=90*g.stones.length;
+        else s+=10*g.stones.length;
+      }
+    });
+    // put enemy group into atari / capture already counted
+    var seenE={};
+    neighbors(i).forEach(function(n){
+      if(copy.board[n]===enemy&&!seenE[n]){
+        var g=groupInfo(copy.board,n);
+        g.stones.forEach(function(p){seenE[p]=1;});
+        if(g.liberties===1)s+=45*g.stones.length;
+        else if(g.liberties===2)s+=8*g.stones.length;
+      }
+    });
+    var own=groupInfo(copy.board,i);
+    if(own.liberties===1&&res.captured.length===0)s-=70; // self-atari
+    else s+=Math.min(own.liberties,4)*2;
+    // proximity to existing stones
+    var near=0;
+    for(var dy=-2;dy<=2;dy++)for(var dx=-2;dx<=2;dx++){
+      var nx=mv.x+dx,ny=mv.y+dy;
+      if(inBoard(nx,ny)&&st.board[idx(nx,ny)]!==EMPTY)
+        near+=3-Math.max(Math.abs(dx),Math.abs(dy));
+    }
+    s+=near*3;
+    // prefer 3rd/4th line, avoid 1st line early
+    var edge=Math.min(mv.x,mv.y,N-1-mv.x,N-1-mv.y);
+    if(stonesOnBoard<30){
+      if(edge===0)s-=25;else if(edge===1)s-=6;else if(edge===2||edge===3)s+=8;
+    }
+    // don't fill own territory / own eye late
+    var ns=neighbors(i);
+    var ownAround=ns.filter(function(n){return st.board[n]===color;}).length;
+    if(ownAround===ns.length&&res.captured.length===0)s-=90;
+    if(s>bestScore){bestScore=s;best=mv;}
+  });
+  // pass when board is fairly full and nothing useful
+  if(stonesOnBoard>55&&bestScore<15)return{pass:true};
+  if(bestScore<-40)return{pass:true};
+  return best;
+}
+// ---------- UI ----------
+var state=createGame(),playerColor=BLACK,history=[],busy=false;
+var boardEl=document.getElementById('board'),statusEl=document.getElementById('status');
+function coordName(i){return 'ABCDEFGHJ'[i%N]+(N-Math.floor(i/N));}
+function render(){
+  var est=estimate(state);
+  var showTerr=document.getElementById('showTerr').checked;
+  var html='';
+  for(var y=0;y<N;y++)for(var x=0;x<N;x++){
+    var i=idx(x,y),v=state.board[i];
+    var cls='pt'+(((x===2||x===6||x===4)&&(y===2||y===6||y===4)&&!(x===4&&(y===2||y===6))&&!(y===4&&(x===2||x===6)))?' star':'');
+    if(state.ko===i)cls+=' ko';
+    var inner='<i></i>';
+    if(v!==EMPTY)inner+='<div class="stone '+(v===BLACK?'black':'white')+(state.lastMove===i?' last':'')+'"></div>';
+    else if(showTerr&&est.territory[i]!==EMPTY)
+      inner+='<div class="terr '+(est.territory[i]===BLACK?'black':'white')+'"></div>';
+    html+='<div class="'+cls+'" data-x="'+x+'" data-y="'+y+'" role="button" aria-label="'+coordName(i)+'">'+inner+'</div>';
+  }
+  boardEl.innerHTML=html;
+  boardEl.querySelectorAll('.pt').forEach(function(el){
+    el.addEventListener('click',function(){onPoint(+el.getAttribute('data-x'),+el.getAttribute('data-y'));});
+  });
+  var total=Math.max(1,est.black+est.white);
+  document.getElementById('barB').style.width=(est.black/total*100)+'%';
+  document.getElementById('barW').style.width=(est.white/total*100)+'%';
+  var lead=est.diff>0?'黑領先 '+est.diff.toFixed(1)+' 子':est.diff<0?'白領先 '+(-est.diff).toFixed(1)+' 子':'勢均力敵';
+  document.getElementById('stats').innerHTML=
+    '⚫ 黑 <b>'+est.black+'</b> 子　⚪ 白 <b>'+est.white.toFixed(1)+'</b> 子（含貼目 '+state.komi+'）<br>'+
+    '形勢：<b>'+lead+'</b><br>'+
+    '提子：黑提 <b>'+state.captured[BLACK]+'</b>、白提 <b>'+state.captured[WHITE]+'</b>　手數 <b>'+state.moves+'</b>';
+}
+function setStatus(m){statusEl.textContent=m;}
+function describeEnd(){
+  if(state.resigned){
+    setStatus(state.winner===playerColor?'🎉 對方認輸，你贏了！':'💀 你認輸了，AI 獲勝。');
+  }else{
+    var sc=state.finalScore||estimate(state);
+    var margin=Math.abs(sc.diff).toFixed(1);
+    setStatus((state.winner===playerColor?'🎉 你贏了！':'💀 AI 獲勝')+
+      '黑 '+sc.black+' vs 白 '+sc.white.toFixed(1)+'（含貼目 '+state.komi+'），勝 '+margin+' 子。');
+  }
+}
+function afterMove(){
+  render();
+  if(state.over){describeEnd();return;}
+  if(state.turn!==playerColor){
+    busy=true;setStatus('AI 思考中…');
+    setTimeout(function(){
+      busy=false;
+      var mv=chooseAiMove(state,state.turn);
+      if(mv.pass){pass(state);setStatus('AI 停一手（Pass）。輪到你。');}
+      else{
+        var res=playMove(state,mv.x,mv.y);
+        setStatus('AI 下在 '+coordName(idx(mv.x,mv.y))+(res.captured&&res.captured.length?'，提掉你 '+res.captured.length+' 子！':'')+' 輪到你。');
+      }
+      render();
+      if(state.over)describeEnd();
+    },250);
+  }
+}
+function onPoint(x,y){
+  if(busy||state.over||state.turn!==playerColor)return;
+  history.push(cloneState(state));
+  var res=playMove(state,x,y,playerColor);
+  if(!res.ok){
+    history.pop();
+    var msgs={occupied:'那裡已經有棋子了。',ko:'劫爭：不可立即回提，先在別處下。',
+      suicide:'禁著點：下在那裡自己的棋串會無氣（自殺）。','off-board':'超出棋盤。',over:'對局已結束。'};
+    setStatus('⚠️ '+(msgs[res.reason]||'不能下在那裡。'));
+    return;
+  }
+  setStatus('你下在 '+coordName(idx(x,y))+(res.captured.length?'，提掉對方 '+res.captured.length+' 子！':''));
+  afterMove();
+}
+function newGame(){
+  var handi=+document.getElementById('handiSel').value;
+  playerColor=handi>=2?BLACK:+document.getElementById('sideSel').value;
+  if(handi>=2)document.getElementById('sideSel').value='1';
+  state=createGame({handicap:handi});
+  history=[];busy=false;
+  render();
+  setStatus(handi>=2?'讓 '+handi+' 子局，貼目 0.5，白（AI）先下。':
+    (playerColor===BLACK?'你執黑先下，貼目 7.5。':'你執白，AI（黑）先下，貼目 7.5。'));
+  if(state.turn!==playerColor)afterMove();
+}
+document.getElementById('newBtn').addEventListener('click',newGame);
+document.getElementById('sideSel').addEventListener('change',newGame);
+document.getElementById('handiSel').addEventListener('change',newGame);
+document.getElementById('showTerr').addEventListener('change',render);
+document.getElementById('passBtn').addEventListener('click',function(){
+  if(busy||state.over||state.turn!==playerColor)return;
+  history.push(cloneState(state));
+  pass(state,playerColor);
+  setStatus('你停一手（Pass）。');
+  afterMove();
+});
+document.getElementById('undoBtn').addEventListener('click',function(){
+  if(busy||!history.length)return;
+  state=history.pop();
+  render();setStatus('已悔棋，輪到你。');
+});
+document.getElementById('resignBtn').addEventListener('click',function(){
+  if(state.over)return;
+  resign(state,playerColor);render();describeEnd();
+});
+render();setStatus('你執黑先下，貼目 7.5。點交叉點落子。');
+window.__app={N:N,EMPTY:EMPTY,BLACK:BLACK,WHITE:WHITE,HANDICAP_POINTS:HANDICAP_POINTS,
+  createGame:createGame,playMove:playMove,pass:pass,resign:resign,legalMoves:legalMoves,
+  groupInfo:groupInfo,scoreBoard:scoreBoard,estimate:estimate,chooseAiMove:chooseAiMove,
+  cloneState:cloneState,idx:idx,neighbors:neighbors,
+  getState:function(){return state;}};
+})();
+</script>
+</body>
+</html>
